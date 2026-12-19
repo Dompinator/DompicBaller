@@ -383,7 +383,12 @@ export async function listSavedMatches(user: User, maxItems = 25): Promise<Saved
         id: d.id,
         ownerId: data.ownerId as string,
         rackSeed: Number(data.rackSeed) || 0,
-        opponentMode: data.opponentMode === 'local_2p' ? ('local_2p' as const) : ('ai' as const),
+        opponentMode:
+          data.opponentMode === 'local_2p'
+            ? ('local_2p' as const)
+            : data.opponentMode === 'online'
+              ? ('online' as const)
+              : ('ai' as const),
         aiDifficulty: (data.aiDifficulty as 'none' | AIDifficulty) || 'none',
         player1Name: String(data.player1Name || 'Player 1'),
         player2Name: String(data.player2Name || 'Player 2'),

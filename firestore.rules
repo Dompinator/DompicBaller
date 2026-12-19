@@ -140,7 +140,7 @@ service cloud.firestore {
         ]) &&
         data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid && isValidId(data.ownerId) &&
         data.rackSeed is int && data.rackSeed >= 0 && data.rackSeed <= 2147483647 &&
-        data.opponentMode in ['ai', 'local_2p'] &&
+        data.opponentMode in ['ai', 'local_2p', 'online'] &&
         data.aiDifficulty in ['none', 'beginner', 'intermediate', 'advanced', 'master'] &&
         data.player1Name is string && data.player1Name.size() >= 1 && data.player1Name.size() <= 80 &&
         data.player2Name is string && data.player2Name.size() >= 1 && data.player2Name.size() <= 80 &&
@@ -331,6 +331,186 @@ service cloud.firestore {
             existing().ownerId == request.auth.uid;
         }
       }
+    }
+
+    // ---------- Online 1v1 Multiplayer Rooms (No List, No PII) ----------
+    function isValidRoomId(id) {
+      return id is string && id.size() == 6 && id.matches('^[A-Z0-9]{6}$');
+    }
+
+    function isRoomParticipant(data) {
+      return request.auth.uid == data.hostUid ||
+        (data.guestUid != '' && request.auth.uid == data.guestUid);
+    }
+
+    function isValidShotAction(a) {
+      return a is map &&
+        a.keys().hasAll(['seq', 'player', 'aimDir', 'power', 'cuePos', 'ts']) &&
+        a.keys().hasOnly(['seq', 'player', 'aimDir', 'power', 'cuePos', 'ts']) &&
+        a.seq is int && a.seq >= 1 && a.seq <= 2000 &&
+        a.player in [1, 2] &&
+        isValidVec2(a.aimDir) &&
+        a.power is number && a.power >= 0 && a.power <= 1.01 &&
+        (a.cuePos == null || isValidVec2(a.cuePos)) &&
+        a.ts is int && a.ts >= 0;
+    }
+
+    function isValidRoom(data, roomId) {
+      return data.keys().hasAll([
+          'roomId',
+          'status',
+          'hostUid',
+          'hostName',
+          'guestUid',
+          'guestName',
+          'rackSeed',
+          'startingPlayer',
+          'currentTurnPlayer',
+          'shotSeq',
+          'lastAction',
+          'rematchSeq',
+          'aimDir',
+          'aimPower',
+          'aimCuePos',
+          'aimUpdatedBy',
+          'winner',
+          'winReason',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'roomId',
+          'status',
+          'hostUid',
+          'hostName',
+          'guestUid',
+          'guestName',
+          'rackSeed',
+          'startingPlayer',
+          'currentTurnPlayer',
+          'shotSeq',
+          'lastAction',
+          'rematchSeq',
+          'aimDir',
+          'aimPower',
+          'aimCuePos',
+          'aimUpdatedBy',
+          'winner',
+          'winReason',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.roomId is string && data.roomId == roomId && isValidRoomId(data.roomId) &&
+        data.status in ['waiting', 'active', 'finished', 'closed'] &&
+        data.hostUid is string && data.hostUid.size() >= 1 && data.hostUid.size() <= 128 &&
+        data.hostName is string && data.hostName.size() >= 1 && data.hostName.size() <= 60 &&
+        data.guestUid is string && data.guestUid.size() <= 128 &&
+        data.guestName is string && data.guestName.size() <= 60 &&
+        data.rackSeed is int && data.rackSeed >= 0 && data.rackSeed <= 2147483647 &&
+        data.startingPlayer in [1, 2] &&
+        data.currentTurnPlayer in [1, 2] &&
+        data.shotSeq is int && data.shotSeq >= 0 && data.shotSeq <= 2000 &&
+        (data.lastAction == null || isValidShotAction(data.lastAction)) &&
+        data.rematchSeq is int && data.rematchSeq >= 0 && data.rematchSeq <= 1000 &&
+        isValidVec2(data.aimDir) &&
+        data.aimPower is number && data.aimPower >= 0 && data.aimPower <= 1.01 &&
+        (data.aimCuePos == null || isValidVec2(data.aimCuePos)) &&
+        data.aimUpdatedBy is string && data.aimUpdatedBy.size() <= 128 &&
+        data.winner in [0, 1, 2] &&
+        data.winReason is string && data.winReason.size() <= 240 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /rooms/{roomId} {
+      allow get: if isSignedIn() &&
+        isValidRoomId(roomId) &&
+        (existing().status == 'waiting' || isRoomParticipant(existing()));
+      allow list: if false;
+      allow create: if isSignedIn() &&
+        isValidRoomId(roomId) &&
+        isValidRoom(incoming(), roomId) &&
+        incoming().hostUid == request.auth.uid &&
+        incoming().guestUid == '' &&
+        incoming().status == 'waiting' &&
+        incoming().shotSeq == 0 &&
+        incoming().lastAction == null &&
+        incoming().winner == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() &&
+        isValidRoomId(roomId) &&
+        isValidRoom(incoming(), roomId) &&
+        incoming().roomId == existing().roomId &&
+        incoming().hostUid == existing().hostUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Action 1: Join a waiting room as guest (Player 2)
+          (existing().status == 'waiting' &&
+            existing().guestUid == '' &&
+            request.auth.uid != existing().hostUid &&
+            incoming().status == 'active' &&
+            incoming().guestUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'guestUid', 'guestName', 'updatedAt'])) ||
+          // Action 2: Broadcast live cue aiming / cue placement
+          (isRoomParticipant(existing()) &&
+            existing().status == 'active' &&
+            incoming().aimUpdatedBy == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['aimDir', 'aimPower', 'aimCuePos', 'aimUpdatedBy', 'updatedAt'])) ||
+          // Action 3: Submit a deterministic shot (strict monotonic sequence + anti-spoof player check)
+          (isRoomParticipant(existing()) &&
+            existing().status == 'active' &&
+            incoming().shotSeq == existing().shotSeq + 1 &&
+            incoming().lastAction != null &&
+            incoming().lastAction.seq == incoming().shotSeq &&
+            incoming().lastAction.player == (request.auth.uid == existing().hostUid ? 1 : 2) &&
+            incoming().aimUpdatedBy == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['shotSeq', 'lastAction', 'aimDir', 'aimPower', 'aimCuePos', 'aimUpdatedBy', 'updatedAt'])) ||
+          // Action 4: Sync turn player after physics settle
+          (isRoomParticipant(existing()) &&
+            existing().status == 'active' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['currentTurnPlayer', 'updatedAt'])) ||
+          // Action 5: Mark match finished
+          (isRoomParticipant(existing()) &&
+            existing().status == 'active' &&
+            incoming().status == 'finished' &&
+            incoming().winner in [1, 2] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'winner', 'winReason', 'updatedAt'])) ||
+          // Action 6: Synchronized rematch after finished
+          (isRoomParticipant(existing()) &&
+            existing().status == 'finished' &&
+            incoming().status == 'active' &&
+            incoming().rematchSeq == existing().rematchSeq + 1 &&
+            incoming().shotSeq == 0 &&
+            incoming().lastAction == null &&
+            incoming().winner == 0 &&
+            incoming().winReason == '' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'rackSeed',
+              'startingPlayer',
+              'currentTurnPlayer',
+              'shotSeq',
+              'lastAction',
+              'rematchSeq',
+              'winner',
+              'winReason',
+              'aimDir',
+              'aimPower',
+              'aimCuePos',
+              'aimUpdatedBy',
+              'updatedAt'
+            ])) ||
+          // Action 7: Close/leave room
+          (isRoomParticipant(existing()) &&
+            existing().status != 'closed' &&
+            incoming().status == 'closed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if isSignedIn() &&
+        isValidRoomId(roomId) &&
+        existing().hostUid == request.auth.uid;
     }
   }
 }

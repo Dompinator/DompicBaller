@@ -348,11 +348,17 @@ export interface HudSnapshot {
   cameraMode: CameraMode;
   muted: boolean;
   recordedShots: number;
-  opponentMode: 'local_2p' | 'ai';
+  opponentMode: 'local_2p' | 'ai' | 'online';
   aiDifficulty: 'beginner' | 'intermediate' | 'advanced' | 'master';
   aiPlayer: PlayerId | null;
   isAIThinking: boolean;
   aiStatusText: string | null;
+  onlineRoomId: string | null;
+  onlineLocalPlayer: PlayerId | null;
+  onlineHostName: string | null;
+  onlineGuestName: string | null;
+  onlineWaitingForGuest: boolean;
+  onlineOpponentLeft: boolean;
   matchStarted: boolean;
   recentShots: Array<{
     shotNumber: number;

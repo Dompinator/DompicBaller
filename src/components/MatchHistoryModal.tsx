@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Bot,
   Cloud,
+  Globe,
   Loader2,
   LogOut,
   Play,
@@ -253,6 +254,8 @@ export function MatchHistoryModal({
                             <div className="flex items-center gap-2">
                               {m.opponentMode === 'ai' ? (
                                 <Bot className="h-3.5 w-3.5 text-[#00e5c7] shrink-0" />
+                              ) : m.opponentMode === 'online' ? (
+                                <Globe className="h-3.5 w-3.5 text-[#00e5c7] shrink-0" />
                               ) : (
                                 <Users className="h-3.5 w-3.5 text-[#d9a043] shrink-0" />
                               )}

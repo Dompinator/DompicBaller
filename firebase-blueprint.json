@@ -89,8 +89,8 @@
         },
         "opponentMode": {
           "type": "string",
-          "enum": ["ai", "local_2p"],
-          "description": "Whether the match was played against AI or local 2-player."
+          "enum": ["ai", "local_2p", "online"],
+          "description": "Whether the match was played against AI, local 2-player, or online 1v1."
         },
         "aiDifficulty": {
           "type": "string",
@@ -280,6 +280,61 @@
         "summary",
         "physicsConfig"
       ]
+    },
+    "OnlineRoom": {
+      "title": "OnlineRoom",
+      "description": "Real-time 1v1 online multiplayer billiards room synchronized via Firestore.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "pattern": "^[A-Z0-9]{6}$",
+          "minLength": 6,
+          "maxLength": 6
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "active", "finished", "closed"]
+        },
+        "hostUid": { "type": "string", "maxLength": 128 },
+        "hostName": { "type": "string", "maxLength": 60 },
+        "guestUid": { "type": "string", "maxLength": 128 },
+        "guestName": { "type": "string", "maxLength": 60 },
+        "rackSeed": { "type": "integer" },
+        "startingPlayer": { "type": "integer" },
+        "currentTurnPlayer": { "type": "integer" },
+        "shotSeq": { "type": "integer" },
+        "lastAction": { "type": "object" },
+        "rematchSeq": { "type": "integer" },
+        "aimDir": { "type": "object" },
+        "aimPower": { "type": "number" },
+        "aimCuePos": { "type": "object" },
+        "aimUpdatedBy": { "type": "string", "maxLength": 128 },
+        "winner": { "type": "integer" },
+        "winReason": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "roomId",
+        "status",
+        "hostUid",
+        "hostName",
+        "guestUid",
+        "guestName",
+        "rackSeed",
+        "startingPlayer",
+        "currentTurnPlayer",
+        "shotSeq",
+        "rematchSeq",
+        "aimDir",
+        "aimPower",
+        "aimUpdatedBy",
+        "winner",
+        "winReason",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -300,6 +355,12 @@
         "$ref": "#/entities/SavedShotRecord"
       },
       "description": "Immutable per-shot deterministic replay records belonging to a saved match."
+    },
+    "/rooms/{roomId}": {
+      "schema": {
+        "$ref": "#/entities/OnlineRoom"
+      },
+      "description": "Real-time 1v1 online multiplayer rooms keyed by 6-character invite code (no list access, no PII)."
     }
   }
 }

@@ -1,12 +1,17 @@
 import { useState } from 'react';
 import {
   Bot,
+  Check,
   ChevronDown,
   ChevronUp,
   Cloud,
+  Copy,
   Eye,
+  Globe,
   HelpCircle,
   History,
+  Loader2,
+  LogOut,
   Move,
   RotateCcw,
   Users,
@@ -36,11 +41,24 @@ interface MatchHUDProps {
   onOpenHistory: () => void;
   cloudUserLabel: string | null;
   cloudSaveState: 'idle' | 'saving' | 'saved' | 'error';
+  onlineBusy: boolean;
+  onlineError: string | null;
+  joinCodeInput: string;
+  onJoinCodeChange: (code: string) => void;
+  onSignInForOnline: () => void;
+  onCreateOnlineRoom: () => void;
+  onJoinOnlineRoom: (code: string) => void;
+  onLeaveOnlineRoom: () => void;
+  onOnlineRematch: () => void;
 }
 
 const FELT_ORDER: FeltThemeId[] = ['emerald', 'tournament_blue', 'slate'];
 
 function getPlayerLabel(player: PlayerId, hud: HudSnapshot): string {
+  if (hud.opponentMode === 'online') {
+    const name = player === 1 ? hud.onlineHostName : hud.onlineGuestName;
+    if (name) return name;
+  }
   if (player === 2 && hud.opponentMode === 'ai' && hud.aiPlayer === 2) {
     return `AI · ${AI_PROFILES[hud.aiDifficulty].label}`;
   }
@@ -140,12 +158,47 @@ export function MatchHUD({
   onOpenHistory,
   cloudUserLabel,
   cloudSaveState,
+  onlineBusy,
+  onlineError,
+  joinCodeInput,
+  onJoinCodeChange,
+  onSignInForOnline,
+  onCreateOnlineRoom,
+  onJoinOnlineRoom,
+  onLeaveOnlineRoom,
+  onOnlineRematch,
 }: MatchHUDProps) {
   const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [copiedInvite, setCopiedInvite] = useState(false);
 
-  const isHumanActive = !(hud.opponentMode === 'ai' && hud.aiPlayer === hud.currentPlayer);
+  const isOnline = hud.opponentMode === 'online';
+  const isHumanActive = isOnline
+    ? !hud.onlineWaitingForGuest &&
+      !hud.onlineOpponentLeft &&
+      hud.onlineLocalPlayer !== null &&
+      hud.currentPlayer === hud.onlineLocalPlayer
+    : !(hud.opponentMode === 'ai' && hud.aiPlayer === hud.currentPlayer);
   const canShoot = hud.matchStarted && hud.phase === 'aiming' && isHumanActive && !hud.isAIThinking;
   const powerPercent = Math.round(hud.power * 100);
+
+  const handleCopyInvite = async () => {
+    if (!hud.onlineRoomId) return;
+    const url = `${window.location.origin}${window.location.pathname}?room=${hud.onlineRoomId}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedInvite(true);
+      window.setTimeout(() => setCopiedInvite(false), 2000);
+    } catch {
+      // Fallback: copy plain code
+      try {
+        await navigator.clipboard.writeText(hud.onlineRoomId);
+        setCopiedInvite(true);
+        window.setTimeout(() => setCopiedInvite(false), 2000);
+      } catch {
+        // Ignore clipboard errors in restricted browsers
+      }
+    }
+  };
 
   return (
     <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between">
@@ -167,18 +220,30 @@ export function MatchHUD({
             </span>
             <span className="text-[11px] font-medium text-[#d9a043] whitespace-nowrap">
               {!hud.matchStarted
-                ? 'Setup'
+                ? hud.onlineWaitingForGuest
+                  ? `Room ${hud.onlineRoomId}`
+                  : 'Setup'
                 : hud.phase === 'match_over'
                   ? `${getPlayerLabel(hud.winner ?? 1, hud)} won`
-                  : hud.isAIThinking
-                    ? 'AI thinking'
-                    : hud.isBreakShot
-                      ? 'Break'
-                      : hud.phase === 'shooting'
-                        ? 'Rolling'
-                        : hud.phase === 'placing_cue'
-                          ? 'Ball in hand'
-                          : `P${hud.currentPlayer} turn`}
+                  : hud.onlineOpponentLeft
+                    ? 'Opponent left'
+                    : hud.isAIThinking
+                      ? 'AI thinking'
+                      : hud.isBreakShot
+                        ? isOnline && isHumanActive
+                          ? 'Your break'
+                          : 'Break'
+                        : hud.phase === 'shooting'
+                          ? 'Rolling'
+                          : hud.phase === 'placing_cue'
+                            ? isOnline && !isHumanActive
+                              ? 'Opp placing'
+                              : 'Ball in hand'
+                            : isOnline
+                              ? isHumanActive
+                                ? 'Your turn'
+                                : 'Opp turn'
+                              : `P${hud.currentPlayer} turn`}
             </span>
           </div>
           <PlayerPanel player={2} hud={hud} />
@@ -186,15 +251,36 @@ export function MatchHUD({
 
         {/* Utility Actions */}
         <div className="flex items-center gap-1.5 shrink-0">
+          {isOnline && hud.onlineRoomId && (
+            <button
+              type="button"
+              onClick={onLeaveOnlineRoom}
+              className="flex items-center gap-1.5 rounded-md border border-red-500/30 bg-red-950/35 px-2.5 py-1.5 text-xs font-medium text-red-200 transition-colors hover:bg-red-900/45 cursor-pointer whitespace-nowrap shrink-0"
+              title="Leave online room"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">Leave</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenSetup}
             className="flex items-center gap-1.5 rounded-md border border-white/12 bg-white/5 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-white/12 hover:text-white cursor-pointer whitespace-nowrap shrink-0"
             title="Select opponent & AI difficulty"
           >
-            {hud.opponentMode === 'ai' ? <Bot className="h-3.5 w-3.5 text-[#00e5c7]" /> : <Users className="h-3.5 w-3.5" />}
+            {hud.opponentMode === 'ai' ? (
+              <Bot className="h-3.5 w-3.5 text-[#00e5c7]" />
+            ) : hud.opponentMode === 'online' ? (
+              <Globe className="h-3.5 w-3.5 text-[#00e5c7]" />
+            ) : (
+              <Users className="h-3.5 w-3.5" />
+            )}
             <span className="hidden md:inline">
-              {hud.opponentMode === 'ai' ? AI_PROFILES[hud.aiDifficulty].label : '2 Players'}
+              {hud.opponentMode === 'ai'
+                ? AI_PROFILES[hud.aiDifficulty].label
+                : hud.opponentMode === 'online'
+                  ? hud.onlineRoomId || 'Online'
+                  : '2 Players'}
             </span>
           </button>
           <button
@@ -227,14 +313,16 @@ export function MatchHUD({
           >
             {hud.muted ? <VolumeX className="h-4 w-4 text-slate-500" /> : <Volume2 className="h-4 w-4" />}
           </button>
-          <button
-            type="button"
-            onClick={onRestart}
-            className="flex items-center gap-1.5 rounded-md border border-white/12 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-white/12 hover:text-white cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Restart</span>
-          </button>
+          {!isOnline && (
+            <button
+              type="button"
+              onClick={onRestart}
+              className="flex items-center gap-1.5 rounded-md border border-white/12 bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:bg-white/12 hover:text-white cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Restart</span>
+            </button>
+          )}
         </div>
       </header>
 
@@ -385,95 +473,218 @@ export function MatchHUD({
         </div>
       </div>
 
-      {/* Pre-Match Opponent & AI Difficulty Selector */}
+      {/* Pre-Match Opponent / AI Difficulty / Online 1v1 Lobby */}
       {!hud.matchStarted && (
         <div className="pointer-events-auto fixed inset-0 z-30 flex items-center justify-center bg-black/68 p-4">
-          <div className="w-full max-w-lg rounded-lg border border-white/14 bg-[#11171b] p-6 shadow-2xl">
-            <div className="text-center">
-              <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-[#d9a043]">
-                Dompic Entertainment
-              </p>
-              <h1 className="mt-1 font-display text-2xl sm:text-3xl font-bold text-white">
-                Dompic Billiards
-              </h1>
-              <p className="mt-1 text-xs text-slate-400">
-                Choose your opponent and AI difficulty before breaking the rack.
-              </p>
-            </div>
-
-            {/* Opponent Mode Switch */}
-            <div className="mt-5 grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => onConfigureOpponent('ai', hud.aiDifficulty)}
-                className={`flex items-center justify-center gap-2 rounded-md border px-3 py-2.5 text-sm font-semibold transition-colors cursor-pointer ${
-                  hud.opponentMode === 'ai'
-                    ? 'border-[#00e5c7]/70 bg-[#082420] text-[#5fffe8]'
-                    : 'border-white/12 bg-white/4 text-slate-300 hover:bg-white/8'
-                }`}
-              >
-                <Bot className="h-4 w-4" />
-                <span>Play vs AI</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onConfigureOpponent('local_2p')}
-                className={`flex items-center justify-center gap-2 rounded-md border px-3 py-2.5 text-sm font-semibold transition-colors cursor-pointer ${
-                  hud.opponentMode === 'local_2p'
-                    ? 'border-[#d9a043]/70 bg-[#231b0e] text-[#f3d189]'
-                    : 'border-white/12 bg-white/4 text-slate-300 hover:bg-white/8'
-                }`}
-              >
-                <Users className="h-4 w-4" />
-                <span>2 Players (Local)</span>
-              </button>
-            </div>
-
-            {/* Four Selectable AI Difficulty Levels */}
-            {hud.opponentMode === 'ai' && (
-              <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {AI_DIFFICULTY_ORDER.map((id) => {
-                  const prof = AI_PROFILES[id];
-                  const selected = hud.aiDifficulty === id;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      onClick={() => onConfigureOpponent('ai', id)}
-                      className={`flex flex-col items-start rounded-md border px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
-                        selected
-                          ? 'border-[#d9a043] bg-[#211b11] text-white'
-                          : 'border-white/10 bg-[#151c22] text-slate-300 hover:border-white/25 hover:bg-[#192229]'
-                      }`}
-                    >
-                      <span className="font-display text-sm font-bold">{prof.label}</span>
-                      <span className="mt-0.5 text-[11px] leading-snug text-slate-400">
-                        {prof.tagline}
-                      </span>
-                    </button>
-                  );
-                })}
+          {hud.opponentMode === 'online' && hud.onlineWaitingForGuest && hud.onlineRoomId ? (
+            <div className="w-full max-w-md rounded-lg border border-[#00e5c7]/40 bg-[#11171b] p-6 text-center shadow-2xl">
+              <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full border border-[#00e5c7]/35 bg-[#082420] text-[#00e5c7]">
+                <Loader2 className="h-5 w-5 animate-spin" />
               </div>
-            )}
+              <h2 className="mt-3 font-display text-xl font-bold text-white">
+                Waiting for Opponent
+              </h2>
+              <p className="mt-1 text-xs text-slate-400">
+                Share this room code or invite link with your friend.
+              </p>
 
-            <button
-              type="button"
-              onClick={() => onStartMatch(hud.opponentMode, hud.aiDifficulty)}
-              className="mt-5 w-full rounded-md bg-[#d9a043] px-5 py-2.5 font-display text-sm font-bold text-[#111518] transition-colors hover:bg-[#e5b15a] cursor-pointer"
-            >
-              {hud.opponentMode === 'ai'
-                ? `Start Match vs ${AI_PROFILES[hud.aiDifficulty].label} AI`
-                : 'Start Local 2-Player Match'}
-            </button>
-            <button
-              type="button"
-              onClick={onOpenHistory}
-              className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-md border border-white/12 bg-white/4 px-4 py-2 text-xs font-medium text-slate-300 transition-colors hover:bg-white/8 hover:text-white cursor-pointer"
-            >
-              <History className="h-3.5 w-3.5 text-[#00e5c7]" />
-              <span>{cloudUserLabel ? 'View Cloud Match History' : 'Sign in with Google to Sync Matches'}</span>
-            </button>
-          </div>
+              <div className="mt-4 rounded-md border border-white/14 bg-[#0b1014] px-4 py-3">
+                <p className="text-[10px] font-medium uppercase tracking-[0.16em] text-slate-400">
+                  Room Code
+                </p>
+                <p className="mt-1 font-mono text-3xl font-bold tracking-[0.28em] text-[#00e5c7]">
+                  {hud.onlineRoomId}
+                </p>
+              </div>
+
+              <div className="mt-4 flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyInvite()}
+                  className="flex w-full items-center justify-center gap-2 rounded-md bg-[#00e5c7] px-4 py-2.5 text-sm font-bold text-[#051815] transition-colors hover:bg-[#49f3dc] cursor-pointer"
+                >
+                  {copiedInvite ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                  <span>{copiedInvite ? 'Invite Link Copied!' : 'Copy Invite Link'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onLeaveOnlineRoom}
+                  className="w-full rounded-md border border-white/15 bg-white/5 px-4 py-2 text-xs font-medium text-slate-300 transition-colors hover:bg-white/10 cursor-pointer"
+                >
+                  Cancel Room
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="w-full max-w-lg rounded-lg border border-white/14 bg-[#11171b] p-6 shadow-2xl">
+              <div className="text-center">
+                <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-[#d9a043]">
+                  Dompic Entertainment
+                </p>
+                <h1 className="mt-1 font-display text-2xl sm:text-3xl font-bold text-white">
+                  Dompic Billiards
+                </h1>
+                <p className="mt-1 text-xs text-slate-400">
+                  Play against AI, pass-and-play locally, or challenge a friend online.
+                </p>
+              </div>
+
+              {/* Opponent Mode Switch */}
+              <div className="mt-5 grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => onConfigureOpponent('ai', hud.aiDifficulty)}
+                  className={`flex flex-col sm:flex-row items-center justify-center gap-1.5 rounded-md border px-2 py-2.5 text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                    hud.opponentMode === 'ai'
+                      ? 'border-[#00e5c7]/70 bg-[#082420] text-[#5fffe8]'
+                      : 'border-white/12 bg-white/4 text-slate-300 hover:bg-white/8'
+                  }`}
+                >
+                  <Bot className="h-4 w-4 shrink-0" />
+                  <span>vs AI</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onConfigureOpponent('local_2p')}
+                  className={`flex flex-col sm:flex-row items-center justify-center gap-1.5 rounded-md border px-2 py-2.5 text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                    hud.opponentMode === 'local_2p'
+                      ? 'border-[#d9a043]/70 bg-[#231b0e] text-[#f3d189]'
+                      : 'border-white/12 bg-white/4 text-slate-300 hover:bg-white/8'
+                  }`}
+                >
+                  <Users className="h-4 w-4 shrink-0" />
+                  <span>Local 2P</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onConfigureOpponent('online')}
+                  className={`flex flex-col sm:flex-row items-center justify-center gap-1.5 rounded-md border px-2 py-2.5 text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                    hud.opponentMode === 'online'
+                      ? 'border-[#00e5c7]/70 bg-[#082420] text-[#5fffe8]'
+                      : 'border-white/12 bg-white/4 text-slate-300 hover:bg-white/8'
+                  }`}
+                >
+                  <Globe className="h-4 w-4 shrink-0" />
+                  <span>Online 1v1</span>
+                </button>
+              </div>
+
+              {/* Four Selectable AI Difficulty Levels */}
+              {hud.opponentMode === 'ai' && (
+                <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {AI_DIFFICULTY_ORDER.map((id) => {
+                    const prof = AI_PROFILES[id];
+                    const selected = hud.aiDifficulty === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => onConfigureOpponent('ai', id)}
+                        className={`flex flex-col items-start rounded-md border px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
+                          selected
+                            ? 'border-[#d9a043] bg-[#211b11] text-white'
+                            : 'border-white/10 bg-[#151c22] text-slate-300 hover:border-white/25 hover:bg-[#192229]'
+                        }`}
+                      >
+                        <span className="font-display text-sm font-bold">{prof.label}</span>
+                        <span className="mt-0.5 text-[11px] leading-snug text-slate-400">
+                          {prof.tagline}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Online 1v1 Room Create / Join */}
+              {hud.opponentMode === 'online' && (
+                <div className="mt-4 space-y-3 rounded-md border border-white/10 bg-[#151c22] p-4">
+                  {!cloudUserLabel ? (
+                    <div className="text-center">
+                      <p className="text-xs leading-relaxed text-slate-300">
+                        Sign in with Google to create or join a live online 8-ball room.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={onSignInForOnline}
+                        className="mt-3 w-full rounded-md bg-[#00e5c7] px-4 py-2.5 text-sm font-bold text-[#051815] transition-colors hover:bg-[#49f3dc] cursor-pointer"
+                      >
+                        Sign in with Google
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={onCreateOnlineRoom}
+                        disabled={onlineBusy}
+                        className="flex w-full items-center justify-center gap-2 rounded-md bg-[#00e5c7] px-4 py-2.5 font-display text-sm font-bold text-[#051815] transition-colors hover:bg-[#49f3dc] disabled:opacity-60 cursor-pointer"
+                      >
+                        {onlineBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Globe className="h-4 w-4" />}
+                        <span>Create Room</span>
+                      </button>
+
+                      <div className="flex items-center gap-2 text-[11px] text-slate-500">
+                        <div className="h-px flex-1 bg-white/10" />
+                        <span>or join with code</span>
+                        <div className="h-px flex-1 bg-white/10" />
+                      </div>
+
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={joinCodeInput}
+                          onChange={(e) =>
+                            onJoinCodeChange(
+                              e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6),
+                            )
+                          }
+                          placeholder="ABC234"
+                          maxLength={6}
+                          className="flex-1 rounded-md border border-white/15 bg-[#0c1115] px-3 py-2 font-mono text-sm font-bold uppercase tracking-[0.22em] text-white placeholder:text-slate-600 focus:border-[#00e5c7] focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => onJoinOnlineRoom(joinCodeInput)}
+                          disabled={onlineBusy || joinCodeInput.length !== 6}
+                          className="rounded-md bg-[#d9a043] px-4 py-2 text-sm font-bold text-[#111518] transition-colors hover:bg-[#e5b15a] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
+                        >
+                          Join
+                        </button>
+                      </div>
+
+                      {onlineError && (
+                        <p className="rounded-md border border-red-500/35 bg-red-950/40 px-3 py-2 text-xs text-red-200">
+                          {onlineError}
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+
+              {hud.opponentMode !== 'online' && (
+                <button
+                  type="button"
+                  onClick={() => onStartMatch(hud.opponentMode, hud.aiDifficulty)}
+                  className="mt-5 w-full rounded-md bg-[#d9a043] px-5 py-2.5 font-display text-sm font-bold text-[#111518] transition-colors hover:bg-[#e5b15a] cursor-pointer"
+                >
+                  {hud.opponentMode === 'ai'
+                    ? `Start Match vs ${AI_PROFILES[hud.aiDifficulty].label} AI`
+                    : 'Start Local 2-Player Match'}
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={onOpenHistory}
+                className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-md border border-white/12 bg-white/4 px-4 py-2 text-xs font-medium text-slate-300 transition-colors hover:bg-white/8 hover:text-white cursor-pointer"
+              >
+                <History className="h-3.5 w-3.5 text-[#00e5c7]" />
+                <span>{cloudUserLabel ? 'View Cloud Match History' : 'Sign in with Google to Sync Matches'}</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -518,20 +729,42 @@ export function MatchHUD({
                 Analyze Match
               </button>
               <div className="flex items-center justify-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={onRestart}
-                  className="flex-1 rounded-md bg-[#d9a043] px-4 py-2 text-sm font-semibold text-[#111518] transition-colors hover:bg-[#e5b15a] cursor-pointer whitespace-nowrap"
-                >
-                  Play Again
-                </button>
-                <button
-                  type="button"
-                  onClick={onOpenSetup}
-                  className="flex-1 rounded-md border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-slate-200 transition-colors hover:bg-white/10 cursor-pointer whitespace-nowrap"
-                >
-                  Change Mode
-                </button>
+                {isOnline ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={onOnlineRematch}
+                      disabled={onlineBusy || hud.onlineOpponentLeft}
+                      className="flex-1 rounded-md bg-[#d9a043] px-4 py-2 text-sm font-semibold text-[#111518] transition-colors hover:bg-[#e5b15a] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                    >
+                      Rematch
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onLeaveOnlineRoom}
+                      className="flex-1 rounded-md border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-slate-200 transition-colors hover:bg-white/10 cursor-pointer whitespace-nowrap"
+                    >
+                      Leave Room
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={onRestart}
+                      className="flex-1 rounded-md bg-[#d9a043] px-4 py-2 text-sm font-semibold text-[#111518] transition-colors hover:bg-[#e5b15a] cursor-pointer whitespace-nowrap"
+                    >
+                      Play Again
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onOpenSetup}
+                      className="flex-1 rounded-md border border-white/15 bg-white/5 px-4 py-2 text-sm font-medium text-slate-200 transition-colors hover:bg-white/10 cursor-pointer whitespace-nowrap"
+                    >
+                      Change Mode
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           </div>

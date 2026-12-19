@@ -11,11 +11,24 @@ import {
   saveCompletedMatch,
   type SavedMatchSummary,
 } from './firebase/matchStore';
+import {
+  createOnlineRoom,
+  finishOnlineRoom,
+  joinOnlineRoom,
+  leaveOnlineRoom,
+  normalizeRoomCode,
+  publishOnlineTurn,
+  pushOnlineAim,
+  startOnlineRematch,
+  submitOnlineShot,
+  subscribeOnlineRoom,
+  type OnlineRoomDoc,
+} from './firebase/onlineRooms';
 import { analyzeMatch } from './game/analyzer/analyzeMatch';
 import type { MatchAnalysisReport } from './game/analyzer/types';
 import { DEFAULT_RULES_CONFIG, TABLE_GEOMETRY } from './game/config';
 import type { BilliardsMatchController } from './game/matchController';
-import type { FeltThemeId, HudSnapshot } from './game/types';
+import type { FeltThemeId, HudSnapshot, PlayerId } from './game/types';
 
 const INITIAL_HUD: HudSnapshot = {
   phase: 'aiming',
@@ -46,16 +59,34 @@ const INITIAL_HUD: HudSnapshot = {
   aiPlayer: 2,
   isAIThinking: false,
   aiStatusText: null,
+  onlineRoomId: null,
+  onlineLocalPlayer: null,
+  onlineHostName: null,
+  onlineGuestName: null,
+  onlineWaitingForGuest: false,
+  onlineOpponentLeft: false,
   matchStarted: false,
   recentShots: [],
 };
 
 export default function App() {
-  const { user, profile, refreshProfile } = useFirebase();
+  const { user, profile, refreshProfile, signInWithGoogle } = useFirebase();
   const controllerRef = useRef<BilliardsMatchController | null>(null);
   const savedMatchKeyRef = useRef<string | null>(null);
   const savedMatchIdRef = useRef<string | null>(null);
   const analyzedAttachedRef = useRef<boolean>(false);
+
+  // Online room refs (avoid stale closures inside Firestore snapshot listeners)
+  const roomUnsubRef = useRef<(() => void) | null>(null);
+  const activeRoomRef = useRef<{
+    roomId: string;
+    localPlayer: PlayerId;
+    status: OnlineRoomDoc['status'];
+    shotSeq: number;
+    rematchSeq: number;
+  } | null>(null);
+  const userRef = useRef(user);
+  userRef.current = user;
 
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
   const [guideOpen, setGuideOpen] = useState(false);
@@ -68,13 +99,264 @@ export default function App() {
   });
   const [analyzing, setAnalyzing] = useState(false);
 
+  // Online lobby UI state
+  const [onlineBusy, setOnlineBusy] = useState(false);
+  const [onlineError, setOnlineError] = useState<string | null>(null);
+  const [joinCodeInput, setJoinCodeInput] = useState<string>(() => {
+    try {
+      const code = new URLSearchParams(window.location.search).get('room') || '';
+      return normalizeRoomCode(code);
+    } catch {
+      return '';
+    }
+  });
+
+  const detachRoomListener = useCallback(() => {
+    if (roomUnsubRef.current) {
+      roomUnsubRef.current();
+      roomUnsubRef.current = null;
+    }
+    activeRoomRef.current = null;
+  }, []);
+
+  const attachRoomSubscription = useCallback(
+    (roomId: string, localPlayer: PlayerId, initialRoom: OnlineRoomDoc) => {
+      detachRoomListener();
+      activeRoomRef.current = {
+        roomId,
+        localPlayer,
+        status: initialRoom.status,
+        shotSeq: initialRoom.shotSeq,
+        rematchSeq: initialRoom.rematchSeq,
+      };
+
+      const unsub = subscribeOnlineRoom(
+        roomId,
+        (room) => {
+          const controller = controllerRef.current;
+          const active = activeRoomRef.current;
+          if (!controller || !active) return;
+
+          if (!room || room.status === 'closed') {
+            active.status = 'closed';
+            controller.markOnlineOpponentLeft();
+            return;
+          }
+
+          active.status = room.status;
+
+          // Guest joined waiting room
+          if (room.status === 'active' && room.guestUid !== '') {
+            controller.setOnlinePlayersReady(room.hostName, room.guestName, false);
+          }
+
+          // Synchronized rematch triggered by either player
+          if (room.rematchSeq > active.rematchSeq) {
+            active.rematchSeq = room.rematchSeq;
+            active.shotSeq = room.shotSeq;
+            savedMatchKeyRef.current = null;
+            savedMatchIdRef.current = null;
+            analyzedAttachedRef.current = false;
+            setCloudSaveState('idle');
+            setAnalysisReport(null);
+            controller.startOnlineMatch({
+              roomId: room.roomId,
+              localPlayer: active.localPlayer,
+              hostName: room.hostName,
+              guestName: room.guestName,
+              rackSeed: room.rackSeed,
+              startingPlayer: room.startingPlayer,
+              waiting: false,
+            });
+            return;
+          }
+
+          // Remote shot playback (idempotent via monotonic shotSeq)
+          if (room.lastAction && room.lastAction.seq > active.shotSeq) {
+            active.shotSeq = room.lastAction.seq;
+            if (room.lastAction.player !== active.localPlayer) {
+              controller.applyRemoteOnlineShot(
+                room.lastAction.aimDir,
+                room.lastAction.power,
+                room.lastAction.cuePos,
+              );
+            }
+          }
+
+          // Live cue aiming from opponent
+          const currentUid = userRef.current?.uid;
+          if (
+            room.status === 'active' &&
+            room.aimUpdatedBy &&
+            currentUid &&
+            room.aimUpdatedBy !== currentUid
+          ) {
+            controller.applyRemoteOnlineAim(room.aimDir, room.aimPower, room.aimCuePos);
+          }
+        },
+        (err) => {
+          setOnlineError(err.message);
+        },
+      );
+
+      roomUnsubRef.current = unsub;
+    },
+    [detachRoomListener],
+  );
+
+  // Clean up Firestore room listener on unmount
+  useEffect(() => {
+    return () => {
+      detachRoomListener();
+    };
+  }, [detachRoomListener]);
+
+  // If user opens an invite link (?room=XXXXXX), switch setup straight to Online 1v1
+  useEffect(() => {
+    if (joinCodeInput.length === 6 && controllerRef.current) {
+      controllerRef.current.configureOpponent('online');
+    }
+  }, [joinCodeInput]);
+
   const handleControllerReady = useCallback((controller: BilliardsMatchController) => {
     controllerRef.current = controller;
-  }, []);
+    controller.setOnlineCallbacks({
+      onAim: (aimDir, power, cuePos) => {
+        const active = activeRoomRef.current;
+        const u = userRef.current;
+        if (!active || !u || active.status !== 'active') return;
+        void pushOnlineAim(active.roomId, u.uid, aimDir, power, cuePos);
+      },
+      onShot: (aimDir, power, cuePos) => {
+        const active = activeRoomRef.current;
+        const u = userRef.current;
+        if (!active || !u || active.status !== 'active') return;
+        const nextSeq = active.shotSeq + 1;
+        active.shotSeq = nextSeq;
+        void submitOnlineShot(active.roomId, u.uid, {
+          seq: nextSeq,
+          player: active.localPlayer,
+          aimDir,
+          power,
+          cuePos,
+          ts: Date.now(),
+        });
+      },
+      onSettled: (nextTurnPlayer, winner, winReason, shooterWasLocal) => {
+        const active = activeRoomRef.current;
+        if (!active || !shooterWasLocal || active.status !== 'active') return;
+        if (winner !== null) {
+          active.status = 'finished';
+          void finishOnlineRoom(active.roomId, winner, winReason || 'Match complete.');
+        } else {
+          void publishOnlineTurn(active.roomId, nextTurnPlayer);
+        }
+      },
+    });
+    if (joinCodeInput.length === 6) {
+      controller.configureOpponent('online');
+    }
+  }, [joinCodeInput]);
 
   const handleHudUpdate = useCallback((snapshot: HudSnapshot) => {
     setHud(snapshot);
   }, []);
+
+  const handleCreateOnlineRoom = useCallback(async () => {
+    if (!user || !controllerRef.current) return;
+    setOnlineBusy(true);
+    setOnlineError(null);
+    try {
+      const room = await createOnlineRoom(user);
+      savedMatchKeyRef.current = null;
+      savedMatchIdRef.current = null;
+      analyzedAttachedRef.current = false;
+      setCloudSaveState('idle');
+      setAnalysisReport(null);
+      controllerRef.current.startOnlineMatch({
+        roomId: room.roomId,
+        localPlayer: 1,
+        hostName: room.hostName,
+        guestName: room.guestName,
+        rackSeed: room.rackSeed,
+        startingPlayer: room.startingPlayer,
+        waiting: true,
+      });
+      attachRoomSubscription(room.roomId, 1, room);
+    } catch (err) {
+      setOnlineError(err instanceof Error ? err.message : 'Could not create room.');
+    } finally {
+      setOnlineBusy(false);
+    }
+  }, [user, attachRoomSubscription]);
+
+  const handleJoinOnlineRoom = useCallback(
+    async (rawCode: string) => {
+      if (!user || !controllerRef.current) return;
+      setOnlineBusy(true);
+      setOnlineError(null);
+      try {
+        const { room, localPlayer } = await joinOnlineRoom(user, rawCode);
+        savedMatchKeyRef.current = null;
+        savedMatchIdRef.current = null;
+        analyzedAttachedRef.current = false;
+        setCloudSaveState('idle');
+        setAnalysisReport(null);
+        // Clear ?room= query param cleanly after joining
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.delete('room');
+          window.history.replaceState({}, '', url.toString());
+        } catch {
+          // Ignore URL update errors
+        }
+        controllerRef.current.startOnlineMatch({
+          roomId: room.roomId,
+          localPlayer,
+          hostName: room.hostName,
+          guestName: room.guestName,
+          rackSeed: room.rackSeed,
+          startingPlayer: room.startingPlayer,
+          waiting: room.status === 'waiting',
+        });
+        attachRoomSubscription(room.roomId, localPlayer, room);
+      } catch (err) {
+        setOnlineError(err instanceof Error ? err.message : 'Could not join room.');
+      } finally {
+        setOnlineBusy(false);
+      }
+    },
+    [user, attachRoomSubscription],
+  );
+
+  const handleLeaveOnlineRoom = useCallback(async () => {
+    const active = activeRoomRef.current;
+    detachRoomListener();
+    setOnlineError(null);
+    setAnalysisReport(null);
+    savedMatchKeyRef.current = null;
+    savedMatchIdRef.current = null;
+    analyzedAttachedRef.current = false;
+    setCloudSaveState('idle');
+    controllerRef.current?.exitOnlineMatch();
+    if (active) {
+      await leaveOnlineRoom(active.roomId, active.localPlayer === 1, active.status === 'waiting');
+    }
+  }, [detachRoomListener]);
+
+  const handleOnlineRematch = useCallback(async () => {
+    const active = activeRoomRef.current;
+    if (!active || !user) return;
+    setOnlineBusy(true);
+    setOnlineError(null);
+    try {
+      await startOnlineRematch(active.roomId, user.uid, active.rematchSeq + 1);
+    } catch (err) {
+      setOnlineError(err instanceof Error ? err.message : 'Could not start rematch.');
+    } finally {
+      setOnlineBusy(false);
+    }
+  }, [user]);
 
   // Automatically save a completed match once when signed in
   useEffect(() => {
@@ -218,6 +500,10 @@ export default function App() {
           onToggleMute={() => controllerRef.current?.toggleMute()}
           onRestart={handleRestart}
           onOpenSetup={() => {
+            if (activeRoomRef.current) {
+              void handleLeaveOnlineRoom();
+              return;
+            }
             savedMatchKeyRef.current = null;
             savedMatchIdRef.current = null;
             analyzedAttachedRef.current = false;
@@ -225,7 +511,10 @@ export default function App() {
             setAnalysisReport(null);
             controllerRef.current?.reopenSetup();
           }}
-          onConfigureOpponent={(mode, diff) => controllerRef.current?.configureOpponent(mode, diff)}
+          onConfigureOpponent={(mode, diff) => {
+            setOnlineError(null);
+            controllerRef.current?.configureOpponent(mode, diff);
+          }}
           onStartMatch={(mode, diff) => {
             savedMatchKeyRef.current = null;
             savedMatchIdRef.current = null;
@@ -239,6 +528,18 @@ export default function App() {
           onOpenHistory={() => setHistoryOpen(true)}
           cloudUserLabel={user ? profile?.displayName || user.displayName || user.email?.split('@')[0] || 'Account' : null}
           cloudSaveState={cloudSaveState}
+          onlineBusy={onlineBusy}
+          onlineError={onlineError}
+          joinCodeInput={joinCodeInput}
+          onJoinCodeChange={(code) => {
+            setOnlineError(null);
+            setJoinCodeInput(code);
+          }}
+          onSignInForOnline={() => void signInWithGoogle()}
+          onCreateOnlineRoom={() => void handleCreateOnlineRoom()}
+          onJoinOnlineRoom={(code) => void handleJoinOnlineRoom(code)}
+          onLeaveOnlineRoom={() => void handleLeaveOnlineRoom()}
+          onOnlineRematch={() => void handleOnlineRematch()}
         />
       )}
 

@@ -2,7 +2,7 @@ import type { BallSnapshot, PlayerGroup, PlayerId, Vec2 } from '../types';
 
 export type AIDifficulty = 'beginner' | 'intermediate' | 'advanced' | 'master';
 
-export type OpponentMode = 'local_2p' | 'ai';
+export type OpponentMode = 'local_2p' | 'ai' | 'online';
 
 export interface AIDifficultyProfile {
   id: AIDifficulty;
