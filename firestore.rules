@@ -1,0 +1,336 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny all paths unless explicitly permitted below
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Shared Hardened Primitives ----------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function hasParentUser(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.uid == request.auth.uid;
+    }
+
+    function hasParentMatch(userId, matchId) {
+      return exists(/databases/$(database)/documents/users/$(userId)/matches/$(matchId)) &&
+        get(/databases/$(database)/documents/users/$(userId)/matches/$(matchId)).data.ownerId == request.auth.uid;
+    }
+
+    function hasParentMatchAfter(userId, matchId) {
+      return existsAfter(/databases/$(database)/documents/users/$(userId)/matches/$(matchId)) &&
+        getAfter(/databases/$(database)/documents/users/$(userId)/matches/$(matchId)).data.ownerId == request.auth.uid;
+    }
+
+    // ---------- Entity Validation Blueprints ----------
+    function isValidCountsMap(m) {
+      return m is map &&
+        m.keys().hasAll(['TOTAL_FUCK_UP', 'BLUNDER', 'GOOD', 'CLEVER', 'AMAZING', 'BRILLIANT']) &&
+        m.keys().hasOnly(['TOTAL_FUCK_UP', 'BLUNDER', 'GOOD', 'CLEVER', 'AMAZING', 'BRILLIANT']) &&
+        m.TOTAL_FUCK_UP is int && m.TOTAL_FUCK_UP >= 0 && m.TOTAL_FUCK_UP <= 1000 &&
+        m.BLUNDER is int && m.BLUNDER >= 0 && m.BLUNDER <= 1000 &&
+        m.GOOD is int && m.GOOD >= 0 && m.GOOD <= 1000 &&
+        m.CLEVER is int && m.CLEVER >= 0 && m.CLEVER <= 1000 &&
+        m.AMAZING is int && m.AMAZING >= 0 && m.AMAZING <= 1000 &&
+        m.BRILLIANT is int && m.BRILLIANT >= 0 && m.BRILLIANT <= 1000;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'email',
+          'photoURL',
+          'matchesPlayed',
+          'matchesWon',
+          'brilliantsFound',
+          'totalShots',
+          'bestDecisionScore',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'photoURL',
+          'matchesPlayed',
+          'matchesWon',
+          'brilliantsFound',
+          'totalShots',
+          'bestDecisionScore',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string && data.uid == userId && data.uid == request.auth.uid && isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        data.email is string && data.email.size() <= 200 && data.email == request.auth.token.email &&
+        data.photoURL is string && data.photoURL.size() <= 500 &&
+        data.matchesPlayed is int && data.matchesPlayed >= 0 && data.matchesPlayed <= 100000 &&
+        data.matchesWon is int && data.matchesWon >= 0 && data.matchesWon <= 100000 &&
+        data.brilliantsFound is int && data.brilliantsFound >= 0 && data.brilliantsFound <= 100000 &&
+        data.totalShots is int && data.totalShots >= 0 && data.totalShots <= 10000000 &&
+        data.bestDecisionScore is int && data.bestDecisionScore >= 0 && data.bestDecisionScore <= 100 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMatchSummary(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'rackSeed',
+          'opponentMode',
+          'aiDifficulty',
+          'player1Name',
+          'player2Name',
+          'winner',
+          'winReason',
+          'feltTheme',
+          'totalShots',
+          'analyzed',
+          'p1Score',
+          'p2Score',
+          'brilliantCount',
+          'missedBrilliantCount',
+          'p1Counts',
+          'p2Counts',
+          'hasFullReplay',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'rackSeed',
+          'opponentMode',
+          'aiDifficulty',
+          'player1Name',
+          'player2Name',
+          'winner',
+          'winReason',
+          'feltTheme',
+          'totalShots',
+          'analyzed',
+          'p1Score',
+          'p2Score',
+          'brilliantCount',
+          'missedBrilliantCount',
+          'p1Counts',
+          'p2Counts',
+          'hasFullReplay',
+          'createdAt'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid && isValidId(data.ownerId) &&
+        data.rackSeed is int && data.rackSeed >= 0 && data.rackSeed <= 2147483647 &&
+        data.opponentMode in ['ai', 'local_2p'] &&
+        data.aiDifficulty in ['none', 'beginner', 'intermediate', 'advanced', 'master'] &&
+        data.player1Name is string && data.player1Name.size() >= 1 && data.player1Name.size() <= 80 &&
+        data.player2Name is string && data.player2Name.size() >= 1 && data.player2Name.size() <= 80 &&
+        data.winner in [1, 2] &&
+        data.winReason is string && data.winReason.size() <= 240 &&
+        data.feltTheme in ['emerald', 'tournament_blue', 'slate'] &&
+        data.totalShots is int && data.totalShots >= 0 && data.totalShots <= 1000 &&
+        data.analyzed is bool &&
+        data.p1Score is int && data.p1Score >= 0 && data.p1Score <= 100 &&
+        data.p2Score is int && data.p2Score >= 0 && data.p2Score <= 100 &&
+        data.brilliantCount is int && data.brilliantCount >= 0 && data.brilliantCount <= 1000 &&
+        data.missedBrilliantCount is int && data.missedBrilliantCount >= 0 && data.missedBrilliantCount <= 1000 &&
+        isValidCountsMap(data.p1Counts) &&
+        isValidCountsMap(data.p2Counts) &&
+        data.hasFullReplay is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidVec2(v) {
+      return v is map &&
+        v.keys().hasAll(['x', 'z']) &&
+        v.keys().hasOnly(['x', 'z']) &&
+        v.x is number && v.z is number;
+    }
+
+    function isValidShotRecord(data, userId, matchId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'matchId',
+          'shotNumber',
+          'player',
+          'timestamp',
+          'isBreakShot',
+          'wasBallInHand',
+          'startingBalls',
+          'startingCuePos',
+          'startingGameState',
+          'aimDirection',
+          'shotPower',
+          'launchSpeed',
+          'firstBallContact',
+          'fouls',
+          'assignedGroupOnShot',
+          'pocketedBalls',
+          'finalBalls',
+          'resultingGameState',
+          'turnOutcome',
+          'summary',
+          'physicsConfig'
+        ]) &&
+        data.keys().hasOnly([
+          'ownerId',
+          'matchId',
+          'shotNumber',
+          'player',
+          'timestamp',
+          'isBreakShot',
+          'wasBallInHand',
+          'startingBalls',
+          'startingCuePos',
+          'startingGameState',
+          'aimDirection',
+          'shotPower',
+          'launchSpeed',
+          'firstBallContact',
+          'fouls',
+          'assignedGroupOnShot',
+          'pocketedBalls',
+          'finalBalls',
+          'resultingGameState',
+          'turnOutcome',
+          'summary',
+          'physicsConfig'
+        ]) &&
+        data.ownerId is string && data.ownerId == userId && data.ownerId == request.auth.uid && isValidId(data.ownerId) &&
+        data.matchId is string && data.matchId == matchId && isValidId(data.matchId) &&
+        data.shotNumber is int && data.shotNumber >= 1 && data.shotNumber <= 1000 &&
+        data.player in [1, 2] &&
+        data.timestamp is int && data.timestamp >= 0 &&
+        data.isBreakShot is bool &&
+        data.wasBallInHand is bool &&
+        data.startingBalls is list && data.startingBalls.size() >= 1 && data.startingBalls.size() <= 16 && data.startingBalls[0] is map &&
+        isValidVec2(data.startingCuePos) &&
+        data.startingGameState is map &&
+        isValidVec2(data.aimDirection) &&
+        data.shotPower is number && data.shotPower >= 0 && data.shotPower <= 1.01 &&
+        data.launchSpeed is number && data.launchSpeed >= 0 && data.launchSpeed <= 20 &&
+        (data.firstBallContact == null || (data.firstBallContact is int && data.firstBallContact >= 0 && data.firstBallContact <= 15)) &&
+        data.fouls is list && data.fouls.size() <= 10 && (data.fouls.size() == 0 || data.fouls[0] is map) &&
+        (data.assignedGroupOnShot == null || data.assignedGroupOnShot in ['solids', 'stripes']) &&
+        data.pocketedBalls is list && data.pocketedBalls.size() <= 16 && (data.pocketedBalls.size() == 0 || data.pocketedBalls[0] is map) &&
+        data.finalBalls is list && data.finalBalls.size() >= 1 && data.finalBalls.size() <= 16 && data.finalBalls[0] is map &&
+        data.resultingGameState is map &&
+        data.turnOutcome is string && data.turnOutcome.size() >= 1 && data.turnOutcome.size() <= 64 &&
+        data.summary is string && data.summary.size() <= 300 &&
+        data.physicsConfig is map;
+    }
+
+    // ---------- Private User Profile & Stats (PII Isolated) ----------
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'email',
+          'photoURL',
+          'matchesPlayed',
+          'matchesWon',
+          'brilliantsFound',
+          'totalShots',
+          'bestDecisionScore',
+          'updatedAt'
+        ]);
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // ---------- Saved Match Summaries ----------
+      match /matches/{matchId} {
+        allow get: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(matchId) &&
+          existing().ownerId == request.auth.uid &&
+          hasParentUser(userId);
+        allow list: if isOwner(userId) &&
+          existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(matchId) &&
+          isValidMatchSummary(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          hasParentUser(userId);
+        allow update: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(matchId) &&
+          isValidMatchSummary(incoming(), userId) &&
+          existing().ownerId == request.auth.uid &&
+          existing().analyzed == false &&
+          incoming().analyzed == true &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().rackSeed == existing().rackSeed &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'analyzed',
+            'p1Score',
+            'p2Score',
+            'brilliantCount',
+            'missedBrilliantCount',
+            'p1Counts',
+            'p2Counts'
+          ]) &&
+          hasParentUser(userId);
+        allow delete: if isOwner(userId) &&
+          isValidId(userId) &&
+          isValidId(matchId) &&
+          existing().ownerId == request.auth.uid;
+
+        // ---------- Immutable Per-Shot Replay Records ----------
+        match /shots/{shotId} {
+          allow get: if isOwner(userId) &&
+            isValidId(userId) &&
+            isValidId(matchId) &&
+            isValidId(shotId) &&
+            existing().ownerId == request.auth.uid &&
+            hasParentMatch(userId, matchId);
+          allow list: if isOwner(userId) &&
+            existing().ownerId == request.auth.uid;
+          allow create: if isOwner(userId) &&
+            isValidId(userId) &&
+            isValidId(matchId) &&
+            isValidId(shotId) &&
+            isValidShotRecord(incoming(), userId, matchId) &&
+            hasParentMatchAfter(userId, matchId);
+          allow update: if false;
+          allow delete: if isOwner(userId) &&
+            isValidId(userId) &&
+            isValidId(matchId) &&
+            isValidId(shotId) &&
+            existing().ownerId == request.auth.uid;
+        }
+      }
+    }
+  }
+}

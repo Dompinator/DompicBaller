@@ -1,0 +1,6 @@
+{
+  "name": "Dompic Billiards",
+  "description": "Competitive 2.5D 8-ball pool game with deterministic physics, full rules engine, and analyzer-ready shot history.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

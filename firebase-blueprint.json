@@ -1,0 +1,305 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated player profile and aggregate career stats (private to owner due to email PII).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Player display name.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified player email address (PII, owner-read only).",
+          "maxLength": 200
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Optional profile avatar URL.",
+          "maxLength": 500
+        },
+        "matchesPlayed": {
+          "type": "integer",
+          "description": "Total completed matches saved to the cloud."
+        },
+        "matchesWon": {
+          "type": "integer",
+          "description": "Total saved matches won by Player 1."
+        },
+        "brilliantsFound": {
+          "type": "integer",
+          "description": "Total genuine Brilliant shots found in analyzed matches."
+        },
+        "totalShots": {
+          "type": "integer",
+          "description": "Total shots recorded across saved matches."
+        },
+        "bestDecisionScore": {
+          "type": "integer",
+          "description": "Highest post-match decision score (0-100)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "email",
+        "matchesPlayed",
+        "matchesWon",
+        "brilliantsFound",
+        "totalShots",
+        "bestDecisionScore",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SavedMatchSummary": {
+      "title": "SavedMatchSummary",
+      "description": "Compact summary and optional analysis results for a completed 8-ball match.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "UID of the user who saved this match.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "rackSeed": {
+          "type": "integer",
+          "description": "Deterministic rack seed for the match."
+        },
+        "opponentMode": {
+          "type": "string",
+          "enum": ["ai", "local_2p"],
+          "description": "Whether the match was played against AI or local 2-player."
+        },
+        "aiDifficulty": {
+          "type": "string",
+          "enum": ["none", "beginner", "intermediate", "advanced", "master"],
+          "description": "AI opponent difficulty when opponentMode is ai."
+        },
+        "player1Name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "player2Name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "winner": {
+          "type": "integer",
+          "description": "Winning player slot (1 or 2)."
+        },
+        "winReason": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "feltTheme": {
+          "type": "string",
+          "enum": ["emerald", "tournament_blue", "slate"]
+        },
+        "totalShots": {
+          "type": "integer",
+          "description": "Number of recorded shots in the match."
+        },
+        "analyzed": {
+          "type": "boolean",
+          "description": "True once post-match analysis metrics have been attached (terminal lock)."
+        },
+        "p1Score": {
+          "type": "integer",
+          "description": "Player 1 decision score (0-100)."
+        },
+        "p2Score": {
+          "type": "integer",
+          "description": "Player 2 decision score (0-100)."
+        },
+        "brilliantCount": {
+          "type": "integer"
+        },
+        "missedBrilliantCount": {
+          "type": "integer"
+        },
+        "p1Counts": {
+          "type": "object",
+          "description": "Classification counts for Player 1."
+        },
+        "p2Counts": {
+          "type": "object",
+          "description": "Classification counts for Player 2."
+        },
+        "hasFullReplay": {
+          "type": "boolean",
+          "description": "True if all deterministic shot documents exist in the shots subcollection."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "rackSeed",
+        "opponentMode",
+        "aiDifficulty",
+        "player1Name",
+        "player2Name",
+        "winner",
+        "winReason",
+        "feltTheme",
+        "totalShots",
+        "analyzed",
+        "p1Score",
+        "p2Score",
+        "brilliantCount",
+        "missedBrilliantCount",
+        "p1Counts",
+        "p2Counts",
+        "hasFullReplay",
+        "createdAt"
+      ]
+    },
+    "SavedShotRecord": {
+      "title": "SavedShotRecord",
+      "description": "Compact deterministic input and outcome record for one shot, allowing full physics reconstruction on reload.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "matchId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "shotNumber": {
+          "type": "integer"
+        },
+        "player": {
+          "type": "integer"
+        },
+        "timestamp": {
+          "type": "integer"
+        },
+        "isBreakShot": {
+          "type": "boolean"
+        },
+        "wasBallInHand": {
+          "type": "boolean"
+        },
+        "startingBalls": {
+          "type": "array"
+        },
+        "startingCuePos": {
+          "type": "object"
+        },
+        "startingGameState": {
+          "type": "object"
+        },
+        "aimDirection": {
+          "type": "object"
+        },
+        "shotPower": {
+          "type": "number"
+        },
+        "launchSpeed": {
+          "type": "number"
+        },
+        "firstBallContact": {
+          "type": "integer"
+        },
+        "fouls": {
+          "type": "array"
+        },
+        "assignedGroupOnShot": {
+          "type": "string"
+        },
+        "pocketedBalls": {
+          "type": "array"
+        },
+        "finalBalls": {
+          "type": "array"
+        },
+        "resultingGameState": {
+          "type": "object"
+        },
+        "turnOutcome": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "physicsConfig": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "ownerId",
+        "matchId",
+        "shotNumber",
+        "player",
+        "timestamp",
+        "isBreakShot",
+        "wasBallInHand",
+        "startingBalls",
+        "startingCuePos",
+        "startingGameState",
+        "aimDirection",
+        "shotPower",
+        "launchSpeed",
+        "fouls",
+        "pocketedBalls",
+        "finalBalls",
+        "resultingGameState",
+        "turnOutcome",
+        "summary",
+        "physicsConfig"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private user profile and aggregate stats owned strictly by userId."
+    },
+    "/users/{userId}/matches/{matchId}": {
+      "schema": {
+        "$ref": "#/entities/SavedMatchSummary"
+      },
+      "description": "Saved completed match summaries belonging to userId."
+    },
+    "/users/{userId}/matches/{matchId}/shots/{shotId}": {
+      "schema": {
+        "$ref": "#/entities/SavedShotRecord"
+      },
+      "description": "Immutable per-shot deterministic replay records belonging to a saved match."
+    }
+  }
+}
